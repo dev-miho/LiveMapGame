@@ -70,67 +70,19 @@ When designing the system, four practical limits from the project topic had the 
 ### 2.2 C4 Level 1 - System Context
 Human users (spectators watching the map, or an operator testing traffic modes and service health) open the web app in a browser over HTTPS. Map data for Skopje, Bitola, Ohrid, Tetovo, and Kumanovo is pulled from OpenStreetMap (Overpass API) during data preparation and saved as local GeoJSON files inside the repository so the running game never breaks if Overpass is slow or offline.
 
-```mermaid
-graph TB
-    user["Browser User (Spectator / Operator)"]
-    system["Live Map Game System"]
-    osm["OpenStreetMap / Overpass API"]
-
-    user -->|Views live map, switches modes - HTTPS / SSE| system
-    system -->|Imports city roads, parks, and landmarks - GeoJSON| osm
-```
+![C4 Level 1 - System Context](diagrams/c4-level1-context.png)
 
 ### 2.3 C4 Level 2 - Container Diagram
 Each box inside the Docker network below runs in its own container. Only `web-proxy` exposes ports `80` and `443` to the outside world; PostgreSQL, Redis, and the Rust services stay on the internal Docker network.
 
-```mermaid
-graph TB
-    browser["Web Browser"]
-
-    subgraph Docker Compose Network
-        proxy["web-proxy (Caddy + Leptos WASM UI)"]
-        core["game-core (Rust / Axum)"]
-        pg["core-db (PostgreSQL 16)"]
-        events["events-service (Rust / Axum)"]
-        redis["events-redis (Redis 7)"]
-        sim["simulator (Rust / Tokio)"]
-    end
-
-    browser -->|HTTPS UI, REST, SSE| proxy
-    proxy -->|HTTP /api| core
-
-    core -->|SQL sqlx| pg
-    core -->|HTTP REST with timeout and circuit breaker| events
-    events -->|Redis TCP| redis
-
-    sim -->|Batched POST positions 3k-5k bots| core
-    sim -->|5k-10k SSE connections| core
-    sim -->|GET active mode and rare items| core
-```
+![C4 Level 2 - Container Diagram](diagrams/c4-level2-container.png)
 
 ### 2.4 C4 Level 3 - Internal Components
 
 #### Inside `game-core`
 `game-core` handles map data, player movement checks, territory ownership, and live SSE streaming to browsers.
 
-```mermaid
-graph LR
-    router["Axum HTTP and SSE Router"]
-    batch["Batch Position Handler"]
-    spatial["Spatial Index (rstar + geo)"]
-    world["In-Memory World State"]
-    stream["SSE Snapshot Broadcaster"]
-    ev_client["Events HTTP Client (Circuit Breaker)"]
-    db_repo["Postgres Repository (sqlx)"]
-
-    router --> batch
-    router --> stream
-    batch --> spatial
-    spatial --> world
-    batch --> ev_client
-    world --> stream
-    world --> db_repo
-```
+![C4 Level 3 - Inside game-core](/home/devmiho/FinalProject/livemapgame/docs/diagrams/c4-level3-game-core.png)
 
 - `Axum HTTP & SSE Router`: Exposes the public `/api/*` routes and `/api/stream`. Uses an `AtomicUsize` counter that increments when an SSE client connects and decrements on drop so the UI always has the exact live spectator count.
 - `Batch Position Handler` & `Spatial Index`: Takes batches of bot coordinates, runs R-tree queries to check if a bot is within 50 meters of a landmark or active rare item, and checks which territory polygon contains each bot.
@@ -142,20 +94,7 @@ graph LR
 #### Inside `events-service`
 `events-service` manages temporary rare items, team score calculations, leaderboards, and the capture log.
 
-```mermaid
-graph LR
-    e_router["Axum REST Router"]
-    spawner["Rare Item Spawner (Tokio Timer)"]
-    scores["Score and Leaderboard Service"]
-    feed["Capture Feed Service"]
-    r_conn["Redis Connection Pool"]
-
-    e_router --> scores
-    e_router --> feed
-    spawner --> r_conn
-    scores --> r_conn
-    feed --> r_conn
-```
+![C4 Level 3 - Inside events-service](diagrams/c4-level3-events-service.png)
 
 - `Rare Item Spawner`: Runs on a background timer (every 20-40 seconds), picks a random valid city coordinate, and creates a rare item in Redis with a TTL between 60 and 120 seconds.
 - `Score & Leaderboard Service`: Updates global and per-city team totals in Redis sorted sets whenever `game-core` reports landmark pickups, territory control ticks, or a claimed rare item.
@@ -174,47 +113,7 @@ graph LR
 ### 3.1 PostgreSQL Schema (`game-core`)
 `core-db` stores static city data, territory borders, landmarks, teams, and the last known owner of each territory. Migrations run automatically on startup through `sqlx::migrate!()`.
 
-```mermaid
-erDiagram
-    cities ||--o{ territories : has
-    cities ||--o{ landmarks : has
-    teams ||--o{ territories : owns
-
-    cities {
-        varchar id PK
-        varchar name
-        double center_lat
-        double center_lon
-        int default_zoom
-        jsonb boundary_geojson
-    }
-
-    teams {
-        varchar id PK
-        varchar name
-        varchar hex_color
-    }
-
-    territories {
-        varchar id PK
-        varchar city_id FK
-        varchar name
-        boolean is_generated_fallback
-        jsonb polygon_geojson
-        varchar owner_team_id FK
-        timestamptz updated_at
-    }
-
-    landmarks {
-        varchar id PK
-        varchar city_id FK
-        varchar name
-        varchar category
-        double lat
-        double lon
-        boolean is_generated_fallback
-    }
-```
+![PostgreSQL Schema (game-core)](diagrams/er-postgresql-schema.png)
 
 Storing GeoJSON polygons in `JSONB` lets us use the standard `postgres:16-alpine` image without extra extensions, since `game-core` loads the polygons into Rust `geo::Polygon` structs and indexes them in RAM on startup.
 
