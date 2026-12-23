@@ -71,41 +71,41 @@ When designing the system, four practical limits from the project topic had the 
 Human users (spectators watching the map, or an operator testing traffic modes and service health) open the web app in a browser over HTTPS. Map data for Skopje, Bitola, Ohrid, Tetovo, and Kumanovo is pulled from OpenStreetMap (Overpass API) during data preparation and saved as local GeoJSON files inside the repository so the running game never breaks if Overpass is slow or offline.
 
 ```mermaid
-flowchart TB
+graph TB
     user["Browser User (Spectator / Operator)"]
     system["Live Map Game System"]
     osm["OpenStreetMap / Overpass API"]
 
-    user -->|"Views live map, switches modes (HTTPS / SSE)"| system
-    system -->|"Imports city roads, parks, and landmarks (GeoJSON)"| osm
+    user -->|Views live map, switches modes - HTTPS / SSE| system
+    system -->|Imports city roads, parks, and landmarks - GeoJSON| osm
 ```
 
 ### 2.3 C4 Level 2 - Container Diagram
 Each box inside the Docker network below runs in its own container. Only `web-proxy` exposes ports `80` and `443` to the outside world; PostgreSQL, Redis, and the Rust services stay on the internal Docker network.
 
 ```mermaid
-flowchart TB
+graph TB
     browser["Web Browser"]
 
-    subgraph docker["Docker Compose Network"]
+    subgraph Docker Compose Network
         proxy["web-proxy (Caddy + Leptos WASM UI)"]
         core["game-core (Rust / Axum)"]
-        pg[("core-db (PostgreSQL 16)")]
+        pg["core-db (PostgreSQL 16)"]
         events["events-service (Rust / Axum)"]
-        redis[("events-redis (Redis 7)")]
+        redis["events-redis (Redis 7)"]
         sim["simulator (Rust / Tokio)"]
     end
 
-    browser -->|"HTTPS (UI, REST, SSE)"| proxy
-    proxy -->|"HTTP /api/*"| core
+    browser -->|HTTPS UI, REST, SSE| proxy
+    proxy -->|HTTP /api| core
 
-    core -->|"SQL (sqlx)"| pg
-    core -->|"HTTP REST (timeout + circuit breaker)"| events
-    events -->|"Redis TCP"| redis
+    core -->|SQL sqlx| pg
+    core -->|HTTP REST with timeout and circuit breaker| events
+    events -->|Redis TCP| redis
 
-    sim -->|"Batched POST positions (3k-5k bots)"| core
-    sim -->|"5k-10k SSE connections"| core
-    sim -->|"GET active mode & rare items"| core
+    sim -->|Batched POST positions 3k-5k bots| core
+    sim -->|5k-10k SSE connections| core
+    sim -->|GET active mode and rare items| core
 ```
 
 ### 2.4 C4 Level 3 - Internal Components
@@ -114,8 +114,8 @@ flowchart TB
 `game-core` handles map data, player movement checks, territory ownership, and live SSE streaming to browsers.
 
 ```mermaid
-flowchart LR
-    router["Axum HTTP & SSE Router"]
+graph LR
+    router["Axum HTTP and SSE Router"]
     batch["Batch Position Handler"]
     spatial["Spatial Index (rstar + geo)"]
     world["In-Memory World State"]
@@ -143,10 +143,10 @@ flowchart LR
 `events-service` manages temporary rare items, team score calculations, leaderboards, and the capture log.
 
 ```mermaid
-flowchart LR
+graph LR
     e_router["Axum REST Router"]
     spawner["Rare Item Spawner (Tokio Timer)"]
-    scores["Score & Leaderboard Service"]
+    scores["Score and Leaderboard Service"]
     feed["Capture Feed Service"]
     r_conn["Redis Connection Pool"]
 
@@ -234,12 +234,12 @@ Storing GeoJSON polygons in `JSONB` lets us use the standard `postgres:16-alpine
 Running 5,000 SQL `UPDATE` statements every 2.5 seconds just for bot coordinates would put pointless write load on PostgreSQL, because those coordinates become outdated two seconds later. Instead, `game-core` processes movement in memory:
 1. **Landmark `< 50 m` pickup:** All landmarks are placed in an `rstar::RTree` at startup. For each bot position, the R-tree returns nearby landmarks, and Haversine distance checks if the bot is closer than `50.0` meters. Collected landmarks store a timestamp in a map with a 15-second cooldown so one bot standing near a monument cannot farm points every tick.
 2. **Territory lookup and majority rule:** Territory bounding boxes are also indexed in an R-tree, and `geo::Contains` checks the exact polygon. After counting all bots per team inside a territory:
-  - If one team strictly has the highest player count (`top > second` and `top > 0`), that team takes control of the territory.
-  - If there is a tie for first place or zero bots inside, the territory keeps its previous owner (or stays neutral if nobody has captured it yet).
+   - If one team strictly has the highest player count (`top > second` and `top > 0`), that team takes control of the territory.
+   - If there is a tie for first place or zero bots inside, the territory keeps its previous owner (or stays neutral if nobody has captured it yet).
 3. **Heatmap grid:** Instead of sending 5,000 individual bot coordinates to every browser every second, `game-core` rounds bot positions into ~100 m grid cells (`[lat, lon, count]`) per city. That keeps the SSE JSON payload small while giving `Leaflet.heat` everything it needs.
 
 ### 3.4 Importing OSM Data and Generating Fallbacks
 A preparation tool (`tools/osm-import`) fetches OpenStreetMap data for Skopje, Bitola, Ohrid, Tetovo, and Kumanovo and writes clean `roads.geojson`, `landmarks.geojson`, and `territories.geojson` files into `data/cities/<city>/`:
 - **Roads:** Extracts main walkable/drivable `highway` ways and keeps only the largest connected graph component so bots never spawn on disconnected road fragments.
 - **Landmarks:** Extracts monuments, memorials, parks, and tourist attractions. If a city or zone has too few OSM landmarks (under 15), extra generated points are placed at major street intersections with `is_generated_fallback = true`.
-- **Territories:** In Skopje, existing OSM municipality/neighbourhood polygons are used where available. In smaller cities (Bitola, Ohrid, Tetovo, Kumanovo), OSM mostly has neighbourhood center points (`place=neighbourhood` / `suburb`) rather than full borders, so Voronoi polygons
+- **Territories:** In Skopje, existing OSM municipality/neighbourhood polygons are used where available. In smaller cities (Bitola, Ohrid, Tetovo, Kumanovo), OSM mostly has neighbourhood center points (`place=neighbourhood` / `suburb`) rather than full borders, so Voronoi polygons ...
