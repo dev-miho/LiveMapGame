@@ -18,16 +18,16 @@ pub struct RareItemDTO {
     pub city_id: String,
     pub latitude: f64,
     pub longitude: f64,
-    pub bonus : i64,
-    pub expires_at_ms :u64,
-    pub ttl_sec:u64,
+    pub bonus: i64,
+    pub expires_at_ms: u64,
+    pub ttl_sec: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRareRequest {
     pub team_id: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClaimResponse{
+pub struct ClaimRareResponse {
     pub claimed: bool,
-    pub bonus_awarded:i64,
+    pub bonus_awarded: i64,
 }
