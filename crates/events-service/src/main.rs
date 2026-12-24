@@ -5,6 +5,7 @@ use crate::state::{AppState};
 mod routes;
 mod state;
 mod handlers;
+pub mod spawner;
 
 #[tokio::main]
 async fn main() {
