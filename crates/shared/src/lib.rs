@@ -1,3 +1,5 @@
+use std::str;
+
 use ::serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,4 +32,13 @@ pub struct ClaimRareRequest {
 pub struct ClaimRareResponse {
     pub claimed: bool,
     pub bonus_awarded: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CitySummaryDTO {
+    pub id: String,
+    pub name: String,
+    pub center_lat: f64,
+    pub center_lon: f64,
+    pub default_zoom: i32,
 }

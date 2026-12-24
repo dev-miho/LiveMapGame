@@ -1,13 +1,18 @@
-use axum::{Router, routing::{get,}};
+use axum::{
+    Router,
+    routing::{get, post},
+};
 
+use crate::handlers::health;
+use crate::handlers::rare_items;
+use crate::handlers::scores;
 use crate::state::SharedState;
-use crate::handlers::health::health_check;
-use crate::handlers::scores::{add_score, get_scores};
 
-pub fn create_router(state:SharedState) -> Router {
+pub fn create_router(state: SharedState) -> Router {
     Router::new()
-        .route("/health",get(health_check))
-        .route("/scores",get(get_scores).post(add_score))
+        .route("/health", get(health::health_check))
+        .route("/scores", get(scores::get_scores).post(scores::add_score))
+        .route("/rare-items", get(rare_items::list_rare_items))
+        .route("/rare-items/{id}/claim", post(rare_items::claim_rare_item))
         .with_state(state)
-
 }
