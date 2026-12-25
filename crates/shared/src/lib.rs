@@ -42,3 +42,16 @@ pub struct CitySummaryDTO {
     pub center_lon: f64,
     pub default_zoom: i32,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceHealthDTO {
+    pub game_core: String,
+    pub events_service: String,
+    pub error_banner: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameStateDTO {
+    pub health: ServiceHealthDTO,
+    pub scores: Vec<TeamScoreDTO>,
+    pub rare_items: Vec<RareItemDTO>,
+}
