@@ -1,5 +1,5 @@
 use crate::state::SharedState;
-use rand::Rng;
+use rand::RngExt;
 use redis::AsyncCommands;
 use shared::RareItemDTO;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,18 +12,21 @@ const CITIES: &[(&str, f64, f64)] = &[
     ("kumanovo", 42.1322, 21.7144),
 ];
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
-pub async fn run_spawner (state:SharedState){
+pub async fn run_spawner(state: SharedState) {
     let mut interval = tokio::time::interval(Duration::from_secs(25));
-    let mut counter : u64 = 1;
+    let mut counter: u64 = 1;
     loop {
         interval.tick().await;
         let (city_id, latitude, longitude) = {
-            let mut rng = rand::thread_rng();
-            let &(city, base_latitude, base_longitude) = &CITIES[rng.gen_range(0..CITIES.len())];
-            let dlat = rng.gen_range(-0.010..0.010);
-            let dlon = rng.gen_range(-0.012..0.012);
+            let mut rng = rand::rng();
+            let &(city, base_latitude, base_longitude) = &CITIES[rng.random_range(0..CITIES.len())];
+            let dlat = rng.random_range(-0.010..0.010);
+            let dlon = rng.random_range(-0.012..0.012);
             (city, base_latitude + dlat, base_longitude + dlon)
         };
         let id = format!("r-{counter}");
@@ -44,4 +47,4 @@ pub async fn run_spawner (state:SharedState){
         let _: () = conn.set_ex(&key, json_str, ttl_sec).await.unwrap();
         let _: () = conn.sadd("rare:active", &id).await.unwrap();
     }
-    }
+}
