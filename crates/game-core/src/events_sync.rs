@@ -37,7 +37,6 @@ pub async fn run_events_sync(state: SharedState) {
                 let mut w = state.world.write().await;
                 w.consecutive_failures += 1;
 
-                // По 3 неуспешни обиди по ред -> го отвораме прекинувачот на 5 секунди!
                 if w.consecutive_failures >= 3 {
                     if w.events_up {
                         println!(
