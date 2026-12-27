@@ -17,36 +17,39 @@ pub async fn run_events_sync(state: SharedState) {
             }
         };
 
-        if !can_call {
-            continue;
+        if can_call {
+            match fetch_from_events_service(&state).await {
+                Ok((scores, rare_items)) => {
+                    let mut w = state.world.write().await;
+                    if !w.events_up {
+                        println!("events-service is UP - Circuit Breaker is closed!");
+                    }
+                    w.events_up = true;
+                    w.consecutive_failures = 0;
+                    w.circuit_open_until = None;
+                    w.cached_scores = scores;
+                    w.cached_rare_items = rare_items;
+                }
+                Err(_) => {
+                    let mut w = state.world.write().await;
+                    w.consecutive_failures += 1;
+
+                    if w.consecutive_failures >= 3 {
+                        if w.events_up {
+                            println!(
+                                "events-service is DOWN - Circuit Breaker open (Graceful Degradation)"
+                            );
+                        }
+                        w.events_up = false;
+                        w.circuit_open_until = Some(Instant::now() + Duration::from_secs(5));
+                    }
+                }
+            }
         }
 
-        match fetch_from_events_service(&state).await {
-            Ok((scores, rare_items)) => {
-                let mut w = state.world.write().await;
-                if !w.events_up {
-                    println!("events-service is  UP - Circuit Breaker is closed!");
-                }
-                w.events_up = true;
-                w.consecutive_failures = 0;
-                w.circuit_open_until = None;
-                w.cached_scores = scores;
-                w.cached_rare_items = rare_items;
-            }
-            Err(_) => {
-                let mut w = state.world.write().await;
-                w.consecutive_failures += 1;
-
-                if w.consecutive_failures >= 3 {
-                    if w.events_up {
-                        println!(
-                            "events-service is DOWN - Circuit Breaker open (Graceful Degradation)"
-                        );
-                    }
-                    w.events_up = false;
-                    w.circuit_open_until = Some(Instant::now() + Duration::from_secs(5));
-                }
-            }
+        let dto = state.build_state_dto().await;
+        if let Ok(json_str) = serde_json::to_string(&dto) {
+            let _ = state.sse_tx.send(std::sync::Arc::new(json_str));
         }
     }
 }

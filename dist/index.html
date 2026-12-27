@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Map Game</title>
+  
+<script type="module">
+import init, * as bindings from '/frontend-ff87fc08a5b40d15.js';
+
+window.wasmBindings = bindings;
+
+let wasm;
+try {
+
+    wasm = await init({ module_or_path: '/frontend-a94d2494e2797ebb_bg.wasm' });
+} catch (error) {
+    dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
+    throw error;
+}
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="modulepreload" href="/frontend-ff87fc08a5b40d15.js" crossorigin="anonymous" integrity="sha384-Q3nOwZR/G3QzAxCmun9/h8g3ABQn4lr0N0gF8sUS+Q32aEIlu/7jVdQdYWtAqxak"><link rel="preload" href="/frontend-a94d2494e2797ebb_bg.wasm" crossorigin="anonymous" integrity="sha384-dmvnX1hGFQus9z5PXvGjabVuDjoEDHfMWzuh9PaJKLtXUGk4IgdOQzuYbGkh+CT/" as="fetch" type="application/wasm"></head>
+<body class="bg-slate-900 text-slate-100 h-screen flex flex-col overflow-hidden font-sans"></body>
+</html>

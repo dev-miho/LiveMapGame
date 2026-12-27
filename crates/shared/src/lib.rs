@@ -47,6 +47,8 @@ pub struct ServiceHealthDTO {
     pub game_core: String,
     pub events_service: String,
     pub error_banner: Option<String>,
+    pub active_bots: usize,
+    pub active_spectators: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
