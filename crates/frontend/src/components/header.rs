@@ -1,13 +1,15 @@
+use crate::{api, map};
 use leptos::prelude::*;
-use shared::{CitySummaryDTO, GameStateDTO};
-
-use crate::map;
+use leptos::task::spawn_local;
+use shared::{CitySummaryDTO, GameStateDTO, SimulationMode};
 
 #[component]
 pub fn Header(
     cities: ReadSignal<Vec<CitySummaryDTO>>,
     current_city: ReadSignal<String>,
     set_current_city: WriteSignal<String>,
+    show_heatmap: ReadSignal<bool>,
+    set_show_heatmap: WriteSignal<bool>,
     game_state: ReadSignal<Option<GameStateDTO>>,
 ) -> impl IntoView {
     let events_is_up = move || {
@@ -15,6 +17,13 @@ pub fn Header(
             .get()
             .map(|s| s.health.events_service == "UP")
             .unwrap_or(true)
+    };
+
+    let active_mode = move || {
+        game_state
+            .get()
+            .map(|s| s.mode)
+            .unwrap_or(SimulationMode::Weekday)
     };
 
     view! {
@@ -38,14 +47,18 @@ pub fn Header(
                                 <button
                                     class=move || {
                                         if current_city.get() == id_class {
-                                            "px-3 py-1.5 rounded-md text-sm font-medium bg-blue-600 text-white cursor-pointer transition"
+                                            "px-2.5 py-1 rounded-md text-xs font-medium bg-blue-600 text-white cursor-pointer transition"
                                         } else {
-                                            "px-3 py-1.5 rounded-md text-sm font-medium bg-slate-700 text-slate-200 hover:bg-slate-600 cursor-pointer transition"
+                                            "px-2.5 py-1 rounded-md text-xs font-medium bg-slate-700 text-slate-200 hover:bg-slate-600 cursor-pointer transition"
                                         }
                                     }
                                     on:click=move |_| {
-                                        set_current_city.set(id_click.clone());
+                                        let target_city = id_click.clone();
+                                        set_current_city.set(target_city.clone());
                                         map::fly_to(lat, lon, zoom);
+                                        spawn_local(async move {
+                                            api::load_city_map(&target_city).await;
+                                        });
                                     }
                                 >
                                     {name}
@@ -54,6 +67,65 @@ pub fn Header(
                         })
                         .collect_view()
                 }}
+            </div>
+
+            <div class="flex items-center gap-1.5 text-xs">
+                <span class="text-slate-400 mr-1">"Traffic:"</span>
+                <button
+                    class=move || {
+                        if active_mode() == SimulationMode::Weekday {
+                            "px-2 py-1 rounded bg-indigo-600 text-white font-medium cursor-pointer"
+                        } else {
+                            "px-2 py-1 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 cursor-pointer"
+                        }
+                    }
+                    on:click=move |_| api::switch_simulation_mode(SimulationMode::Weekday)
+                >
+                    "Weekday (3k)"
+                </button>
+                <button
+                    class=move || {
+                        if active_mode() == SimulationMode::Evening {
+                            "px-2 py-1 rounded bg-indigo-600 text-white font-medium cursor-pointer"
+                        } else {
+                            "px-2 py-1 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 cursor-pointer"
+                        }
+                    }
+                    on:click=move |_| api::switch_simulation_mode(SimulationMode::Evening)
+                >
+                    "Evening (4.2k)"
+                </button>
+                <button
+                    class=move || {
+                        if active_mode() == SimulationMode::Weekend {
+                            "px-2 py-1 rounded bg-indigo-600 text-white font-medium cursor-pointer"
+                        } else {
+                            "px-2 py-1 rounded bg-slate-700 text-slate-300 hover:bg-slate-600 cursor-pointer"
+                        }
+                    }
+                    on:click=move |_| api::switch_simulation_mode(SimulationMode::Weekend)
+                >
+                    "Weekend (5k)"
+                </button>
+
+                <button
+                    class=move || {
+                        if show_heatmap.get() {
+                            "ml-2 px-2.5 py-1 rounded bg-amber-600 text-white font-medium cursor-pointer"
+                        } else {
+                            "ml-2 px-2.5 py-1 rounded bg-slate-700 text-slate-300 cursor-pointer"
+                        }
+                    }
+                    on:click=move |_| {
+                        let next = !show_heatmap.get();
+                        set_show_heatmap.set(next);
+                        if !next {
+                            map::update_heatmap(&[]);
+                        }
+                    }
+                >
+                    {move || if show_heatmap.get() { "Heatmap: ON" } else { "Heatmap: OFF" }}
+                </button>
             </div>
 
             <div class="flex items-center gap-2 text-xs font-semibold">

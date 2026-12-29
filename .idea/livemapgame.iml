@@ -5,6 +5,8 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/events-service/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/shared/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/game-core/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/frontend/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/osm-import/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />
