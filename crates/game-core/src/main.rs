@@ -40,7 +40,7 @@ async fn main() {
     tokio::spawn(events_sync::run_events_sync(state.clone()));
     let app = routes::create_router(state);
     let listener = tokio::net::TcpListener::bind(&bind_addr).await.unwrap();
-    println!("game-core slusa na http://{bind_addr}");
+    println!("game-core listening on http://{bind_addr}");
     axum::serve(listener, app).await.unwrap();
 }
 
