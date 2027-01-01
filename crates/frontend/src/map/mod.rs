@@ -67,7 +67,7 @@ pub fn init_macedonia_map() {
             set_prop(&map_opts, "maxBoundsViscosity", 1.0_f64);
             set_prop(&map_opts, "minZoom", MK_MIN_ZOOM);
 
-            let map = l_map("map", &map_opts).set_view(&lat_lon(41.9981, 21.4254), 13);
+            let map = l_map("map", &map_opts).set_view(&lat_lon(41.9985, 21.4380), 12);
 
             let tile_opts = Object::new();
             set_prop(&tile_opts, "maxZoom", 19_i32);

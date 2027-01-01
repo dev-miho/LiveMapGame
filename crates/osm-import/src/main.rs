@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use shared::{LandmarkDTO, SeedMapBundleDTO, TerritoryMapDTO};
-use sqlx::{Row, postgres::PgPoolOptions};
-use std::{collections::HashMap, fs, path::Path, time::Duration};
+use sqlx::postgres::PgPoolOptions;
+use std::{collections::HashMap, f64::consts::PI, fs, path::Path, time::Duration};
 
 struct CitySpec {
     id: &'static str,
@@ -10,14 +10,62 @@ struct CitySpec {
     min_lon: f64,
     max_lat: f64,
     max_lon: f64,
+    max_seeds: usize,
+    min_seed_dist: f64,
+    max_landmarks: usize,
 }
 
 const CITIES: &[CitySpec] = &[
-    CitySpec { id: "skopje", min_lat: 41.965, min_lon: 21.360, max_lat: 42.030, max_lon: 21.500 },
-    CitySpec { id: "bitola", min_lat: 41.010, min_lon: 21.305, max_lat: 41.050, max_lon: 21.360 },
-    CitySpec { id: "ohrid", min_lat: 41.100, min_lon: 20.780, max_lat: 41.140, max_lon: 20.830 },
-    CitySpec { id: "tetovo", min_lat: 41.990, min_lon: 20.945, max_lat: 42.025, max_lon: 20.995 },
-    CitySpec { id: "kumanovo", min_lat: 42.115, min_lon: 21.690, max_lat: 42.150, max_lon: 21.745 },
+    CitySpec {
+        id: "skopje",
+        min_lat: 41.922,
+        min_lon: 21.298,
+        max_lat: 42.075,
+        max_lon: 21.578,
+        max_seeds: 38,
+        min_seed_dist: 0.0042,
+        max_landmarks: 70,
+    },
+    CitySpec {
+        id: "bitola",
+        min_lat: 40.992,
+        min_lon: 21.288,
+        max_lat: 41.066,
+        max_lon: 21.382,
+        max_seeds: 22,
+        min_seed_dist: 0.0028,
+        max_landmarks: 42,
+    },
+    CitySpec {
+        id: "ohrid",
+        min_lat: 41.080,
+        min_lon: 20.768,
+        max_lat: 41.158,
+        max_lon: 20.848,
+        max_seeds: 22,
+        min_seed_dist: 0.0028,
+        max_landmarks: 45,
+    },
+    CitySpec {
+        id: "tetovo",
+        min_lat: 41.974,
+        min_lon: 20.922,
+        max_lat: 42.040,
+        max_lon: 21.018,
+        max_seeds: 22,
+        min_seed_dist: 0.0028,
+        max_landmarks: 40,
+    },
+    CitySpec {
+        id: "kumanovo",
+        min_lat: 42.098,
+        min_lon: 21.668,
+        max_lat: 42.166,
+        max_lon: 21.768,
+        max_seeds: 22,
+        min_seed_dist: 0.0028,
+        max_landmarks: 40,
+    },
 ];
 
 #[derive(Deserialize)]
@@ -56,19 +104,24 @@ async fn main() {
     let db_url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://game:gamepass@127.0.0.1:5432/livemap".to_string());
 
-    let db = PgPoolOptions::new()
+    let db_opt = match PgPoolOptions::new()
         .max_connections(5)
+        .acquire_timeout(Duration::from_secs(2))
         .connect(&db_url)
         .await
-        .expect("Failed connecting to Postgres");
-
-    sqlx::migrate!("../../migrations")
-        .run(&db)
-        .await
-        .expect("Migrations failed");
+    {
+        Ok(pool) => {
+            let _ = sqlx::migrate!("../../migrations").run(&pool).await;
+            Some(pool)
+        }
+        Err(_) => {
+            println!("Local Postgres not reachable on {db_url}; exporting JSON bundle directly.");
+            None
+        }
+    };
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(35))
+        .timeout(Duration::from_secs(50))
         .user_agent("finki-sda-live-map-game/1.0")
         .build()
         .unwrap();
@@ -76,258 +129,321 @@ async fn main() {
     fs::create_dir_all("data/cities").unwrap();
     let only_city = std::env::args().nth(1);
 
-    if only_city.as_deref() != Some("--export-only") {
-        for spec in CITIES {
-            if let Some(ref filter) = only_city {
-                if spec.id != filter {
-                    continue;
+    let existing_bundle: Option<SeedMapBundleDTO> = fs::read_to_string("data/cities/seed_map_data.json")
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+
+    let mut all_territories: Vec<TerritoryMapDTO> = Vec::new();
+    let mut all_landmarks: Vec<LandmarkDTO> = Vec::new();
+
+    for spec in CITIES {
+        if let Some(ref filter) = only_city {
+            if filter != "--export-only" && spec.id != filter {
+                if let Some(ref prev) = existing_bundle {
+                    all_territories.extend(
+                        prev.territories
+                            .iter()
+                            .filter(|t| t.city_id == spec.id)
+                            .cloned(),
+                    );
+                    all_landmarks.extend(
+                        prev.landmarks
+                            .iter()
+                            .filter(|l| l.city_id == spec.id)
+                            .cloned(),
+                    );
                 }
+                continue;
             }
-            println!("Importing OSM data for {}...", spec.id);
-            let elements = fetch_city_osm(&client, spec).await;
+        }
 
-            let mut seeds: Vec<Seed> = Vec::new();
-            let mut landmarks: Vec<(String, String, String, f64, f64, bool)> = Vec::new();
-            let mut roads: Vec<Vec<[f64; 2]>> = Vec::new();
+        println!("Importing expanded OSM data for {}...", spec.id);
+        let elements = fetch_city_osm(&client, spec).await;
 
-            for el in elements {
-                let name = el
-                    .tags
-                    .get("name:en")
-                    .or_else(|| el.tags.get("name"))
-                    .cloned();
+        let mut primary_places: Vec<(String, f64, f64)> = Vec::new();
+        let mut suburban_places: Vec<(String, f64, f64)> = Vec::new();
+        let mut landmarks: Vec<LandmarkDTO> = Vec::new();
+        let mut roads: Vec<Vec<[f64; 2]>> = Vec::new();
 
-                if let Some(place) = el.tags.get("place") {
-                    if matches!(place.as_str(), "suburb" | "quarter" | "neighbourhood") {
-                        if let (Some(lat), Some(lon), Some(n)) = (el.lat, el.lon, name.clone()) {
-                            let too_close = seeds
-                                .iter()
-                                .any(|s| (s.lat - lat).abs() < 0.002 && (s.lon - lon).abs() < 0.002);
-                            if !too_close && seeds.len() < 16 {
-                                seeds.push(Seed {
-                                    name: n,
-                                    lat,
-                                    lon,
-                                    is_fallback: false,
-                                });
+        for el in elements {
+            let name = el
+                .tags
+                .get("name:en")
+                .or_else(|| el.tags.get("name"))
+                .cloned();
+
+            if let Some(place) = el.tags.get("place") {
+                if let (Some(lat), Some(lon), Some(n)) = (el.lat, el.lon, name.clone()) {
+                    if ellipse_norm(spec, lat, lon) <= 0.92 {
+                        match place.as_str() {
+                            "suburb" | "quarter" | "neighbourhood" => {
+                                primary_places.push((n, lat, lon));
                             }
+                            "village" => {
+                                suburban_places.push((n, lat, lon));
+                            }
+                            _ => {}
                         }
                     }
                 }
+            }
 
-                let landmark_cat = if el.tags.contains_key("historic") {
-                    Some("monument")
-                } else if el.tags.get("leisure").map(|v| v == "park").unwrap_or(false) {
-                    Some("park")
-                } else if el
-                    .tags
-                    .get("tourism")
-                    .map(|v| v == "attraction")
-                    .unwrap_or(false)
-                {
-                    Some("attraction")
+            let landmark_cat = if el.tags.contains_key("historic") {
+                Some("monument")
+            } else if el.tags.get("leisure").map(|v| v == "park").unwrap_or(false) {
+                Some("park")
+            } else if el
+                .tags
+                .get("tourism")
+                .map(|v| matches!(v.as_str(), "attraction" | "museum" | "viewpoint"))
+                .unwrap_or(false)
+            {
+                Some("attraction")
+            } else {
+                None
+            };
+
+            if let Some(cat) = landmark_cat {
+                let coord = if let (Some(lat), Some(lon)) = (el.lat, el.lon) {
+                    Some((lat, lon))
+                } else if !el.geometry.is_empty() {
+                    let n = el.geometry.len() as f64;
+                    let lat = el.geometry.iter().map(|p| p.lat).sum::<f64>() / n;
+                    let lon = el.geometry.iter().map(|p| p.lon).sum::<f64>() / n;
+                    Some((lat, lon))
                 } else {
                     None
                 };
 
-                if let Some(cat) = landmark_cat {
-                    let coord = if let (Some(lat), Some(lon)) = (el.lat, el.lon) {
-                        Some((lat, lon))
-                    } else if !el.geometry.is_empty() {
-                        let n = el.geometry.len() as f64;
-                        let lat = el.geometry.iter().map(|p| p.lat).sum::<f64>() / n;
-                        let lon = el.geometry.iter().map(|p| p.lon).sum::<f64>() / n;
-                        Some((lat, lon))
-                    } else {
-                        None
-                    };
-
-                    if let Some((lat, lon)) = coord {
-                        if landmarks.len() < 35 {
+                if let Some((lat, lon)) = coord {
+                    if landmarks.len() < spec.max_landmarks && ellipse_norm(spec, lat, lon) <= 0.95 {
+                        let too_close = landmarks
+                            .iter()
+                            .any(|l| (l.lat - lat).abs() < 0.0022 && (l.lon - lon).abs() < 0.0025);
+                        if !too_close {
                             let lm_name =
                                 name.unwrap_or_else(|| format!("{} #{}", cat, el.id % 1000));
                             let lm_id = format!("{}-lm-{}", spec.id, el.id);
-                            landmarks.push((lm_id, lm_name, cat.to_string(), lat, lon, false));
-                        }
-                    }
-                }
-
-                if el.el_type == "way" && el.tags.contains_key("highway") && el.geometry.len() >= 2
-                {
-                    let line: Vec<[f64; 2]> = el.geometry.iter().map(|p| [p.lat, p.lon]).collect();
-                    roads.push(line);
-                }
-            }
-
-            if seeds.len() < 6 {
-                let rows = 3;
-                let cols = 3;
-                for r in 0..rows {
-                    for c in 0..cols {
-                        let lat = spec.min_lat
-                            + (r as f64 + 0.5) * (spec.max_lat - spec.min_lat) / rows as f64;
-                        let lon = spec.min_lon
-                            + (c as f64 + 0.5) * (spec.max_lon - spec.min_lon) / cols as f64;
-                        let too_close = seeds
-                            .iter()
-                            .any(|s| (s.lat - lat).abs() < 0.003 && (s.lon - lon).abs() < 0.003);
-                        if !too_close {
-                            seeds.push(Seed {
-                                name: format!("Zone {}-{}", r + 1, c + 1),
+                            landmarks.push(LandmarkDTO {
+                                id: lm_id,
+                                city_id: spec.id.to_string(),
+                                name: lm_name,
+                                category: cat.to_string(),
                                 lat,
                                 lon,
-                                is_fallback: true,
+                                is_generated_fallback: false,
                             });
                         }
                     }
                 }
             }
 
-            let mut fb_idx = 1;
-            while landmarks.len() < 12 {
-                let s = &seeds[landmarks.len() % seeds.len()];
-                let lat = s.lat + ((fb_idx as f64 * 0.0013) % 0.004) - 0.002;
-                let lon = s.lon + ((fb_idx as f64 * 0.0017) % 0.004) - 0.002;
-                landmarks.push((
-                    format!("{}-fb-lm-{}", spec.id, fb_idx),
-                    format!("{} Landmark {}", s.name, fb_idx),
-                    "simulated".to_string(),
-                    lat,
-                    lon,
-                    true,
-                ));
-                fb_idx += 1;
-            }
-
-            if roads.is_empty() {
-                for s in &seeds {
-                    roads.push(vec![[s.lat - 0.004, s.lon], [s.lat + 0.004, s.lon]]);
-                    roads.push(vec![[s.lat, s.lon - 0.005], [s.lat, s.lon + 0.005]]);
+            if el.el_type == "way" && el.tags.contains_key("highway") && el.geometry.len() >= 2 {
+                let line: Vec<[f64; 2]> = el
+                    .geometry
+                    .iter()
+                    .filter(|p| ellipse_norm(spec, p.lat, p.lon) <= 1.02)
+                    .map(|p| [p.lat, p.lon])
+                    .collect();
+                if line.len() >= 2 {
+                    roads.push(line);
                 }
             }
+        }
 
-            let roads_path = Path::new("data/cities").join(format!("{}_roads.json", spec.id));
-            fs::write(&roads_path, serde_json::to_string(&roads).unwrap()).unwrap();
+        let mut seeds: Vec<Seed> = Vec::new();
+        for (n, lat, lon) in primary_places.into_iter().chain(suburban_places.into_iter()) {
+            if seeds.len() >= spec.max_seeds {
+                break;
+            }
+            let too_close = seeds.iter().any(|s| {
+                (s.lat - lat).abs() < spec.min_seed_dist
+                    && (s.lon - lon).abs() < spec.min_seed_dist * 1.25
+            });
+            if !too_close {
+                seeds.push(Seed {
+                    name: n,
+                    lat,
+                    lon,
+                    is_fallback: false,
+                });
+            }
+        }
 
+        if seeds.len() < 10 {
+            let rows = 4;
+            let cols = 4;
+            for r in 0..rows {
+                for c in 0..cols {
+                    let lat = spec.min_lat
+                        + (r as f64 + 0.5) * (spec.max_lat - spec.min_lat) / rows as f64;
+                    let lon = spec.min_lon
+                        + (c as f64 + 0.5) * (spec.max_lon - spec.min_lon) / cols as f64;
+                    if ellipse_norm(spec, lat, lon) > 0.88 {
+                        continue;
+                    }
+                    let too_close = seeds
+                        .iter()
+                        .any(|s| (s.lat - lat).abs() < 0.004 && (s.lon - lon).abs() < 0.005);
+                    if !too_close && seeds.len() < spec.max_seeds {
+                        seeds.push(Seed {
+                            name: format!("Zone {}-{}", r + 1, c + 1),
+                            lat,
+                            lon,
+                            is_fallback: true,
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut fb_idx = 1;
+        while landmarks.len() < 16 {
+            let s = &seeds[landmarks.len() % seeds.len()];
+            let lat = s.lat + ((fb_idx as f64 * 0.0013) % 0.004) - 0.002;
+            let lon = s.lon + ((fb_idx as f64 * 0.0017) % 0.004) - 0.002;
+            landmarks.push(LandmarkDTO {
+                id: format!("{}-fb-lm-{}", spec.id, fb_idx),
+                city_id: spec.id.to_string(),
+                name: format!("{} Landmark {}", s.name, fb_idx),
+                category: "simulated".to_string(),
+                lat,
+                lon,
+                is_generated_fallback: true,
+            });
+            fb_idx += 1;
+        }
+
+        if roads.is_empty() {
+            for s in &seeds {
+                roads.push(vec![[s.lat - 0.004, s.lon], [s.lat + 0.004, s.lon]]);
+                roads.push(vec![[s.lat, s.lon - 0.005], [s.lat, s.lon + 0.005]]);
+            }
+        }
+
+        let roads_path = Path::new("data/cities").join(format!("{}_roads.json", spec.id));
+        fs::write(&roads_path, serde_json::to_string(&roads).unwrap()).unwrap();
+
+        let polys = build_voronoi_polygons(spec, &seeds);
+        let mut city_territories = Vec::with_capacity(seeds.len());
+        for (idx, (seed, ring)) in seeds.iter().zip(polys.into_iter()).enumerate() {
+            let tid = format!("{}-t-{}", spec.id, idx + 1);
+            let geojson = json!({
+                "type": "Polygon",
+                "coordinates": [ring]
+            });
+            city_territories.push(TerritoryMapDTO {
+                id: tid,
+                city_id: spec.id.to_string(),
+                name: seed.name.clone(),
+                is_generated_fallback: seed.is_fallback,
+                polygon_geojson: geojson,
+                owner_team_id: None,
+            });
+        }
+
+        if let Some(ref db) = db_opt {
             sqlx::query("DELETE FROM territories WHERE city_id = $1")
                 .bind(spec.id)
-                .execute(&db)
+                .execute(db)
                 .await
                 .unwrap();
             sqlx::query("DELETE FROM landmarks WHERE city_id = $1")
                 .bind(spec.id)
-                .execute(&db)
+                .execute(db)
                 .await
                 .unwrap();
 
-            let polys = build_voronoi_polygons(spec, &seeds);
-            for (idx, (seed, ring)) in seeds.iter().zip(polys.into_iter()).enumerate() {
-                let tid = format!("{}-t-{}", spec.id, idx + 1);
-                let geojson = json!({
-                    "type": "Polygon",
-                    "coordinates": [ring]
-                });
-
+            for t in &city_territories {
                 sqlx::query(
                     "INSERT INTO territories (id, city_id, name, is_generated_fallback, polygon_geojson) VALUES ($1, $2, $3, $4, $5)",
                 )
-                .bind(&tid)
-                .bind(spec.id)
-                .bind(&seed.name)
-                .bind(seed.is_fallback)
-                .bind(geojson)
-                .execute(&db)
+                .bind(&t.id)
+                .bind(&t.city_id)
+                .bind(&t.name)
+                .bind(t.is_generated_fallback)
+                .bind(&t.polygon_geojson)
+                .execute(db)
                 .await
                 .unwrap();
             }
 
-            for (id, name, cat, lat, lon, is_fb) in &landmarks {
+            for lm in &landmarks {
                 sqlx::query(
                     "INSERT INTO landmarks (id, city_id, name, category, lat, lon, is_generated_fallback) VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
-                .bind(id)
-                .bind(spec.id)
-                .bind(name)
-                .bind(cat)
-                .bind(lat)
-                .bind(lon)
-                .bind(is_fb)
-                .execute(&db)
+                .bind(&lm.id)
+                .bind(&lm.city_id)
+                .bind(&lm.name)
+                .bind(&lm.category)
+                .bind(lm.lat)
+                .bind(lm.lon)
+                .bind(lm.is_generated_fallback)
+                .execute(db)
                 .await
                 .unwrap();
             }
-
-            println!(
-                "  -> {}: {} territories, {} landmarks, {} roads",
-                spec.id,
-                seeds.len(),
-                landmarks.len(),
-                roads.len()
-            );
-            tokio::time::sleep(Duration::from_millis(1500)).await;
         }
+
+        println!(
+            "  -> {}: {} territories, {} landmarks, {} roads",
+            spec.id,
+            city_territories.len(),
+            landmarks.len(),
+            roads.len()
+        );
+
+        all_territories.extend(city_territories);
+        all_landmarks.extend(landmarks);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
 
-    export_seed_bundle(&db).await;
-}
-
-async fn export_seed_bundle(db: &sqlx::PgPool) {
-    let t_rows = sqlx::query(
-        "SELECT id, city_id, name, is_generated_fallback, polygon_geojson FROM territories ORDER BY id",
-    )
-    .fetch_all(db)
-    .await
-    .unwrap_or_default();
-
-    let territories = t_rows
-        .into_iter()
-        .map(|r| TerritoryMapDTO {
-            id: r.get("id"),
-            city_id: r.get("city_id"),
-            name: r.get("name"),
-            is_generated_fallback: r.get("is_generated_fallback"),
-            polygon_geojson: r.get("polygon_geojson"),
-            owner_team_id: None,
-        })
-        .collect();
-
-    let l_rows = sqlx::query(
-        "SELECT id, city_id, name, category, lat, lon, is_generated_fallback FROM landmarks ORDER BY id",
-    )
-    .fetch_all(db)
-    .await
-    .unwrap_or_default();
-
-    let landmarks = l_rows
-        .into_iter()
-        .map(|r| LandmarkDTO {
-            id: r.get("id"),
-            city_id: r.get("city_id"),
-            name: r.get("name"),
-            category: r.get("category"),
-            lat: r.get("lat"),
-            lon: r.get("lon"),
-            is_generated_fallback: r.get("is_generated_fallback"),
-        })
-        .collect();
-
     let bundle = SeedMapBundleDTO {
-        territories,
-        landmarks,
+        territories: all_territories,
+        landmarks: all_landmarks,
     };
     let out_path = Path::new("data/cities/seed_map_data.json");
     fs::write(out_path, serde_json::to_string(&bundle).unwrap()).unwrap();
+    println!(
+        "Exported seed_map_data.json ({} territories, {} landmarks total).",
+        bundle.territories.len(),
+        bundle.landmarks.len()
+    );
+}
+
+fn ellipse_norm(spec: &CitySpec, lat: f64, lon: f64) -> f64 {
+    let clat = 0.5 * (spec.min_lat + spec.max_lat);
+    let clon = 0.5 * (spec.min_lon + spec.max_lon);
+    let ry = 0.5 * (spec.max_lat - spec.min_lat);
+    let rx = 0.5 * (spec.max_lon - spec.min_lon);
+    let nx = (lon - clon) / rx;
+    let ny = (lat - clat) / ry;
+    (nx * nx + ny * ny).sqrt()
+}
+
+fn city_boundary_polygon(spec: &CitySpec) -> Vec<(f64, f64)> {
+    let clat = 0.5 * (spec.min_lat + spec.max_lat);
+    let clon = 0.5 * (spec.min_lon + spec.max_lon);
+    let ry = 0.5 * (spec.max_lat - spec.min_lat);
+    let rx = 0.5 * (spec.max_lon - spec.min_lon);
+    let vertices = 28;
+    (0..vertices)
+        .map(|k| {
+            let angle = 2.0 * PI * (k as f64) / (vertices as f64);
+            (clon + rx * angle.cos(), clat + ry * angle.sin())
+        })
+        .collect()
 }
 
 async fn fetch_city_osm(client: &reqwest::Client, s: &CitySpec) -> Vec<OsmElement> {
     let bbox = format!("{},{},{},{}", s.min_lat, s.min_lon, s.max_lat, s.max_lon);
     let roads_filter = if s.id == "skopje" {
-        "primary|secondary|tertiary|pedestrian"
+        "primary|secondary|tertiary|unclassified|pedestrian"
     } else {
-        "primary|secondary|tertiary|residential|pedestrian"
+        "primary|secondary|tertiary|unclassified|residential|pedestrian"
     };
     let query = format!(
-        "[out:json][timeout:30];(node[\"place\"~\"suburb|quarter|neighbourhood\"]({bbox});node[\"historic\"~\"monument|memorial\"]({bbox});node[\"tourism\"=\"attraction\"]({bbox});way[\"leisure\"=\"park\"]({bbox});way[\"highway\"~\"{roads_filter}\"]({bbox}););out body geom;"
+        "[out:json][timeout:45];(node[\"place\"~\"suburb|quarter|neighbourhood|village\"]({bbox});node[\"historic\"~\"monument|memorial|castle|archaeological_site\"]({bbox});node[\"tourism\"~\"attraction|museum|viewpoint\"]({bbox});way[\"leisure\"=\"park\"]({bbox});way[\"highway\"~\"{roads_filter}\"]({bbox}););out body geom;"
     );
 
     let res = client
@@ -348,15 +464,11 @@ async fn fetch_city_osm(client: &reqwest::Client, s: &CitySpec) -> Vec<OsmElemen
 
 fn build_voronoi_polygons(spec: &CitySpec, seeds: &[Seed]) -> Vec<Vec<[f64; 2]>> {
     let cos_lat = ((spec.min_lat + spec.max_lat) * 0.5).to_radians().cos();
+    let boundary = city_boundary_polygon(spec);
     let mut result = Vec::with_capacity(seeds.len());
 
     for (i, si) in seeds.iter().enumerate() {
-        let mut poly = vec![
-            (spec.min_lon, spec.min_lat),
-            (spec.max_lon, spec.min_lat),
-            (spec.max_lon, spec.max_lat),
-            (spec.min_lon, spec.max_lat),
-        ];
+        let mut poly = boundary.clone();
 
         let xi = si.lon * cos_lat;
         let yi = si.lat;

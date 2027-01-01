@@ -45,6 +45,10 @@ async fn main() {
 }
 
 async fn seed_map_if_empty(db: &PgPool, data_dir: &str) {
+    let _ = sqlx::query("UPDATE cities SET default_zoom = 12 WHERE id = 'skopje'")
+        .execute(db)
+        .await;
+
     let count: i64 = sqlx::query("SELECT COUNT(*)::BIGINT AS cnt FROM territories")
         .fetch_one(db)
         .await

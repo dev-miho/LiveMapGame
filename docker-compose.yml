@@ -1,23 +1,107 @@
 services:
-  events-redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - redis_data:/data
-
   core-db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: game
       POSTGRES_PASSWORD: gamepass
       POSTGRES_DB: livemap
-    ports:
-      - "127.0.0.1:5432:5432"
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - pg_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U game -d livemap"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+  events-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_prod_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+  events-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: events-service
+    environment:
+      REDIS_URL: redis://events-redis:6379
+      BIND_ADDR: 0.0.0.0:3001
+    depends_on:
+      events-redis:
+        condition: service_healthy
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+  game-core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: game-core
+    environment:
+      DATABASE_URL: postgres://game:gamepass@core-db:5432/livemap
+      EVENTS_SERVICE_URL: http://events-service:3001
+      BIND_ADDR: 0.0.0.0:3000
+      DATA_DIR: /app/data/cities
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    depends_on:
+      core-db:
+        condition: service_healthy
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: simulator
+    environment:
+      GAME_CORE_URL: http://game-core:3000
+      DATA_DIR: /app/data/cities
+      SPECTATOR_COUNT: "6000"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    depends_on:
+      - game-core
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+  web-proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web-proxy
+    ports:
+      - "8080:80"
+    depends_on:
+      - game-core
+    networks:
+      - live-map-net
+    restart: unless-stopped
+
+networks:
+  live-map-net:
+    driver: bridge
 
 volumes:
-  redis_data:
-  pg_data:
+  pg_prod_data:
+  redis_prod_data:

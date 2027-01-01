@@ -1,14 +1,9 @@
-# Rust build artifacts
 /target/
-
-# Environment variables & local secrets
+/dist/
 .env
 .env.*
 !.env.example
-
-# Logs
 *.log
-
-# OS files
+*.pdf
 .DS_Store
 Thumbs.db

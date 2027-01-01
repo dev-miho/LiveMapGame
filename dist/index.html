@@ -13,7 +13,7 @@ window.wasmBindings = bindings;
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/frontend-cc7387d84fc6ff0c_bg.wasm' });
+    wasm = await init({ module_or_path: '/frontend-fa691f3ebe7d2870_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -27,6 +27,6 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-<link rel="modulepreload" href="/frontend-d9d8fd864fcfe237.js" crossorigin="anonymous" integrity="sha384-95G5D7enbTsTDQntoDWAcRL+BBaI5JjS2dlzZ6+7dqBlsEGi7GKjTGObMRSgbdV2"><link rel="preload" href="/frontend-cc7387d84fc6ff0c_bg.wasm" crossorigin="anonymous" integrity="sha384-l1QoUEvbp9OOBy6KNl8m21FY89+xs3WPcZY+P6JCK+dd768GsszqT4DsSgo72Y/4" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/frontend-d9d8fd864fcfe237.js" crossorigin="anonymous" integrity="sha384-95G5D7enbTsTDQntoDWAcRL+BBaI5JjS2dlzZ6+7dqBlsEGi7GKjTGObMRSgbdV2"><link rel="preload" href="/frontend-fa691f3ebe7d2870_bg.wasm" crossorigin="anonymous" integrity="sha384-t9B/ruXcdGegbyPWavShXwy6xrpPiLuUu1OmjfgS5oHZnG98C0CIu7x1Jt3d8Gfg" as="fetch" type="application/wasm"></head>
 <body class="bg-slate-900 text-slate-100 h-screen flex flex-col overflow-hidden font-sans"></body>
 </html>
